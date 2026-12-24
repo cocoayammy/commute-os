@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  AlarmClock, ArrowRight, ArrowUp, ArrowDown, BookOpen, Check, CirclePlay,
+  AlarmClock, ArrowRight, ArrowUp, ArrowDown, BookOpen, Check, CirclePlay, BarChart3,
   Coffee, Headphones, Home, Plus, Settings2, Sparkles, TrainFront, Trash2,
   X, Zap, Clock3, RefreshCw, MapPin, Flag, Music, Dumbbell, Languages,
   BriefcaseBusiness, BookText, Smartphone, Bookmark, Download
@@ -37,6 +37,15 @@ function readSaved() {
     const old = localStorage.getItem("commute-os-v01");
     return old ? JSON.parse(old) : null;
   } catch { return null; }
+}
+
+function readHistory() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("commute-os-history") || "[]");
+    return Array.isArray(saved) ? saved : [];
+  } catch {
+    return [];
+  }
 }
 
 function readFavorites() {
@@ -93,6 +102,10 @@ function App() {
   const [commuteSecondsLeft, setCommuteSecondsLeft] = useState(0);
   const [commuteStatus, setCommuteStatus] = useState("idle");
   const [completed, setCompleted] = useState([]);
+  const [activityElapsed, setActivityElapsed] = useState({});
+  const [sessionStartedAt, setSessionStartedAt] = useState(null);
+  const [historySaved, setHistorySaved] = useState(false);
+  const [history, setHistory] = useState(readHistory);
   const [showAdd, setShowAdd] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [showRemainingEditor, setShowRemainingEditor] = useState(false);
@@ -107,6 +120,9 @@ function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
 
+  // Resolve the current activity before effects that reference it.
+  const current = activities[currentIndex];
+
   useEffect(() => {
     localStorage.setItem("commute-os-v03", JSON.stringify({ activities, duration, startTime }));
   }, [activities, duration, startTime]);
@@ -115,9 +131,48 @@ function App() {
     localStorage.setItem("commute-os-favorites", JSON.stringify(favorites));
   }, [favorites]);
 
+  useEffect(() => {
+    localStorage.setItem("commute-os-history", JSON.stringify(history));
+  }, [history]);
+
+  useEffect(() => {
+    if (timerStatus !== "running") return;
+    const interval = window.setInterval(() => {
+      if (current) {
+        setActivityElapsed(prev => ({ ...prev, [current.id]: (prev[current.id] || 0) + 1 }));
+      }
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [timerStatus, current?.id]);
+
+  // Save one history record when the commute session ends.
+  useEffect(() => {
+    if (commuteStatus !== "finished" || !sessionStartedAt || historySaved) return;
+    const endedAt = Date.now();
+    const recordedActivities = activities
+      .map(activity => ({
+        id: activity.id,
+        title: activity.title,
+        category: activity.category,
+        icon: activity.icon,
+        color: activity.color,
+        seconds: activityElapsed[activity.id] || 0,
+      }))
+      .filter(activity => activity.seconds > 0);
+    const record = {
+      id: sessionStartedAt,
+      startedAt: sessionStartedAt,
+      endedAt,
+      commuteSeconds: Math.max(0, Math.floor((endedAt - sessionStartedAt) / 1000)),
+      activities: recordedActivities,
+    };
+    setHistory(prev => [record, ...prev].slice(0, 365));
+    setHistorySaved(true);
+    setSessionStartedAt(null);
+  }, [commuteStatus, sessionStartedAt, historySaved, activities, activityElapsed]);
+
   const total = activities.reduce((sum, a) => sum + Number(a.minutes || 0), 0);
   const remaining = duration - total;
-  const current = activities[currentIndex];
   const progress = duration ? Math.min(100, Math.max(0, 1 - commuteSecondsLeft / (duration * 60)) * 100) : 0;
 
   // Activity timer. Using a one-second interval for the local prototype.
@@ -335,6 +390,7 @@ function App() {
       setSecondsLeft(Number(current.minutes) * 60);
     }
     setTimerStatus("running");
+    setSessionStartedAt(prev => prev || Date.now());
     if (commuteStatus === "idle" || commuteStatus === "paused") setCommuteStatus("running");
   }
 
@@ -389,6 +445,9 @@ function App() {
     if (!activities.length) { setActiveTab("planner"); return; }
     setCurrentIndex(0);
     setCompleted([]);
+    setActivityElapsed({});
+    setSessionStartedAt(null);
+    setHistorySaved(false);
     setSecondsLeft(Number(activities[0].minutes) * 60);
     setTimerStatus("idle");
     setCommuteSecondsLeft(duration * 60);
@@ -413,10 +472,15 @@ function App() {
     localStorage.removeItem("commute-os-v03");
     localStorage.removeItem("commute-os-v01");
     localStorage.removeItem("commute-os-favorites");
+    localStorage.removeItem("commute-os-history");
     setActivities(initialActivities);
     setDuration(50);
     setStartTime("08:10");
     setFavorites(Array(5).fill(null));
+    setHistory([]);
+    setActivityElapsed({});
+    setSessionStartedAt(null);
+    setHistorySaved(false);
     setCurrentIndex(0);
     setCompleted([]);
     setTimerStatus("idle");
@@ -543,6 +607,89 @@ function App() {
           </section>
         </>}
 
+        {activeTab === "history" && <>
+          <section className="page-intro history-intro">
+            <div className="eyebrow">YOUR JOURNEY · HISTORY</div>
+            <h1>이동의 기록을<br/><em>돌아볼까요?</em></h1>
+            <p>계획한 시간이 아니라 실제 활동한 시간을 기록해요.</p>
+          </section>
+          {(() => {
+            const now = new Date();
+            const weekStart = new Date(now);
+            const day = (now.getDay() + 6) % 7;
+            weekStart.setHours(0, 0, 0, 0);
+            weekStart.setDate(now.getDate() - day);
+            const thisWeek = history.filter(record => new Date(record.startedAt) >= weekStart);
+            const weekCommute = thisWeek.reduce((sum, record) => sum + record.commuteSeconds, 0);
+            const weekActivity = thisWeek.reduce((sum, record) => sum + record.activities.reduce((s, activity) => s + activity.seconds, 0), 0);
+            const activityTotals = {};
+            thisWeek.forEach(record => record.activities.forEach(activity => {
+              const key = `${activity.title}__${activity.category}`;
+              if (!activityTotals[key]) activityTotals[key] = { title: activity.title, category: activity.category, seconds: 0 };
+              activityTotals[key].seconds += activity.seconds;
+            }));
+            const rankedActivities = Object.values(activityTotals).sort((a, b) => b.seconds - a.seconds);
+            const dailyTotals = Array.from({ length: 7 }, (_, index) => {
+              const date = new Date(weekStart);
+              date.setDate(weekStart.getDate() + index);
+              const key = date.toLocaleDateString("sv-SE");
+              const seconds = thisWeek.filter(record => new Date(record.startedAt).toLocaleDateString("sv-SE") === key)
+                .reduce((sum, record) => sum + record.activities.reduce((s, activity) => s + activity.seconds, 0), 0);
+              return { label: ["월", "화", "수", "목", "금", "토", "일"][index], seconds };
+            });
+            const maxDaily = Math.max(1, ...dailyTotals.map(item => item.seconds));
+            const fmtMinutes = seconds => `${Math.floor(seconds / 60)}분`;
+            return <>
+              <section className="history-summary-grid">
+                <div className="history-stat-card">
+                  <span>이번 주 이동 시간</span>
+                  <strong>{fmtMinutes(weekCommute)}</strong>
+                  <small>{thisWeek.length}회 이동</small>
+                </div>
+                <div className="history-stat-card">
+                  <span>이번 주 활동 시간</span>
+                  <strong>{fmtMinutes(weekActivity)}</strong>
+                  <small>실제 타이머 측정 기준</small>
+                </div>
+              </section>
+              <section className="history-panel">
+                <div className="history-panel-heading"><div><div className="eyebrow">WEEKLY</div><h2>요일별 활동 시간</h2></div></div>
+                <div className="weekly-bars">
+                  {dailyTotals.map(item => <div className="weekly-bar-column" key={item.label}>
+                    <strong>{item.seconds ? fmtMinutes(item.seconds) : "—"}</strong>
+                    <div className="weekly-bar-track"><div style={{ height: `${item.seconds / maxDaily * 100}%` }}/></div>
+                    <span>{item.label}</span>
+                  </div>)}
+                </div>
+              </section>
+              <section className="history-panel">
+                <div className="history-panel-heading"><div><div className="eyebrow">ACTIVITY BREAKDOWN</div><h2>활동별 사용 시간</h2></div></div>
+                {rankedActivities.length ? <div className="activity-stat-list">
+                  {rankedActivities.map((item, index) => <div className="activity-stat-row" key={`${item.title}-${item.category}`}>
+                    <div className={`activity-stat-dot stat-tone-${index % 4}`}/>
+                    <div className="activity-stat-info"><strong>{item.title}</strong><span>{item.category}</span></div>
+                    <strong className="activity-stat-time">{fmtMinutes(item.seconds)}</strong>
+                  </div>)}
+                </div> : <div className="history-empty">이번 주 활동 기록이 아직 없어요.</div>}
+              </section>
+              <section className="history-panel">
+                <div className="history-panel-heading"><div><div className="eyebrow">RECENT JOURNEYS</div><h2>이동 기록</h2></div><span className="count-label">{history.length}회</span></div>
+                {history.length ? <div className="journey-history-list">
+                  {history.slice(0, 20).map(record => <article className="journey-history-card" key={record.id}>
+                    <div className="journey-history-top">
+                      <strong>{new Date(record.startedAt).toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "short" })}</strong>
+                      <span>{fmtMinutes(record.commuteSeconds)}</span>
+                    </div>
+                    {record.activities.length ? record.activities.map(activity => <div className="journey-history-activity" key={`${record.id}-${activity.id}`}>
+                      <span>{activity.title}</span><strong>{fmtMinutes(activity.seconds)}</strong>
+                    </div>) : <div className="history-empty compact">측정된 활동 시간이 없어요.</div>}
+                  </article>)}
+                </div> : <div className="history-empty">첫 이동을 마치면 여기에 기록이 쌓여요.</div>}
+              </section>
+            </>;
+          })()}
+        </>}
+
         {activeTab === "mode" && <>
           <section className="mode-header">
             <div className="eyebrow">COMMUTE MODE · {commuteStatus === "finished" ? "ARRIVED / TIME UP" : commuteStatus === "paused" ? "PAUSED" : "IN PROGRESS"}</div>
@@ -556,7 +703,7 @@ function App() {
                 <button onClick={() => { setRemainingDraft(String(Math.max(1, Math.ceil(commuteSecondsLeft / 60)))); setShowRemainingEditor(true); }}>시간 변경</button>
               </div>
             </div>
-            <p>{completed.length} / {activities.length}개 활동 완료</p>
+            <p>활동한 시간만 기록돼요.</p>
           </section>
           {current ? <section className="focus-card">
             <div className={`large-activity-icon ${current.color}`}>{iconFor(current.icon, 27)}</div>
@@ -572,7 +719,7 @@ function App() {
               <button className="primary-button" onClick={startOrPauseTimer}>
                 {timerStatus === "running" ? "일시정지" : timerStatus === "paused" ? "이어서 시작" : "활동 시작"}
               </button>
-              <button className="complete-button" onClick={finishCurrent}><Check size={17}/> 완료</button>
+              <button className="complete-button" onClick={finishCurrent}><Check size={17}/> 활동 종료</button>
             </div>
             <button className="skip-button" onClick={skipCurrent}>건너뛰기</button>
           </section> : <div className="empty-state">진행할 활동이 없어요.</div>}
@@ -616,6 +763,7 @@ function App() {
         <button className={activeTab === "home" ? "active" : ""} onClick={() => setActiveTab("home")}><Home size={20}/><span>홈</span></button>
         <button className={activeTab === "planner" ? "active" : ""} onClick={() => setActiveTab("planner")}><BookOpen size={20}/><span>플래너</span></button>
         <button className={activeTab === "mode" ? "active" : ""} onClick={openCommuteMode}><CirclePlay size={20}/><span>이동 모드</span></button>
+        <button className={activeTab === "history" ? "active" : ""} onClick={() => setActiveTab("history")}><BarChart3 size={20}/><span>기록</span></button>
       </nav>
 
       {showSettings && <div className="modal-backdrop settings-backdrop" onClick={() => setShowSettings(false)}>
