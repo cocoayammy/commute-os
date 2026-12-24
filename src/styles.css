@@ -136,3 +136,35 @@ h2 { font-size:19px; letter-spacing:-.04em; margin:5px 0 0; }
   color: #66836e;
   font-weight: 700;
 }
+
+/* v0.4: selectable activity icons */
+.icon-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 8px;
+}
+.icon-choice {
+  min-height: 62px;
+  border: 1px solid #e8e7df;
+  border-radius: 12px;
+  background: #fbfaf6;
+  color: #92948d;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  transition: border-color .15s, background .15s, color .15s;
+}
+.icon-choice.selected {
+  border: 2px solid #789681;
+  background: #e9efe8;
+  color: #58745f;
+}
+.icon-choice:focus-visible {
+  outline: 2px solid #789681;
+  outline-offset: 2px;
+}

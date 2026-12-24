@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import {
   AlarmClock, ArrowRight, ArrowUp, ArrowDown, BookOpen, Check, CirclePlay,
   Coffee, Headphones, Home, Plus, Settings2, Sparkles, TrainFront, Trash2,
-  X, Zap, Clock3, RefreshCw, MapPin, Flag
+  X, Zap, Clock3, RefreshCw, MapPin, Flag, Music, Dumbbell, Languages,
+  BriefcaseBusiness, BookText, Smartphone
 } from "lucide-react";
 
 const initialActivities = [
@@ -11,7 +12,22 @@ const initialActivities = [
   { id: 3, title: "음악 감상 및 휴식", category: "휴식", minutes: 20, icon: "coffee", color: "peach" },
 ];
 
-const icons = { book: BookOpen, audio: Headphones, coffee: Coffee };
+const icons = {
+  book: BookOpen, audio: Headphones, coffee: Coffee, music: Music,
+  workout: Dumbbell, language: Languages, work: BriefcaseBusiness,
+  reading: BookText, phone: Smartphone,
+};
+const iconChoices = [
+  { id: "book", label: "공부", Icon: BookOpen },
+  { id: "audio", label: "듣기", Icon: Headphones },
+  { id: "music", label: "음악", Icon: Music },
+  { id: "coffee", label: "휴식", Icon: Coffee },
+  { id: "workout", label: "운동", Icon: Dumbbell },
+  { id: "language", label: "언어", Icon: Languages },
+  { id: "work", label: "업무", Icon: BriefcaseBusiness },
+  { id: "reading", label: "독서", Icon: BookText },
+  { id: "phone", label: "기타", Icon: Smartphone },
+];
 const today = new Intl.DateTimeFormat("ko-KR", { weekday: "long" }).format(new Date());
 
 function readSaved() {
@@ -385,6 +401,21 @@ function App() {
           <select className="form-input" value={draft.category} onChange={e => setDraft({...draft, category: e.target.value})}>
             <option>학습</option><option>듣기</option><option>독서</option><option>업무</option><option>휴식</option>
           </select>
+          <label className="field-label">아이콘 선택</label>
+          <div className="icon-picker" role="group" aria-label="활동 아이콘 선택">
+            {iconChoices.map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                className={`icon-choice ${draft.icon === id ? "selected" : ""}`}
+                aria-pressed={draft.icon === id}
+                onClick={() => setDraft({ ...draft, icon: id })}
+              >
+                <Icon size={19} />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
           <label className="field-label">희망 시간 (분)</label>
           <input className="form-input" type="number" min="1" max="180" value={draft.minutes} onChange={e => setDraft({...draft, minutes: e.target.value})}/>
           <button className="primary-button" type="submit"><Plus size={18}/> 추가하기</button>
