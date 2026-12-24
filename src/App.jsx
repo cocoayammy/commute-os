@@ -3,7 +3,7 @@ import {
   AlarmClock, ArrowRight, ArrowUp, ArrowDown, BookOpen, Check, CirclePlay,
   Coffee, Headphones, Home, Plus, Settings2, Sparkles, TrainFront, Trash2,
   X, Zap, Clock3, RefreshCw, MapPin, Flag, Music, Dumbbell, Languages,
-  BriefcaseBusiness, BookText, Smartphone
+  BriefcaseBusiness, BookText, Smartphone, Bookmark, Download
 } from "lucide-react";
 
 const initialActivities = [
@@ -37,6 +37,15 @@ function readSaved() {
     const old = localStorage.getItem("commute-os-v01");
     return old ? JSON.parse(old) : null;
   } catch { return null; }
+}
+
+function readFavorites() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("commute-os-favorites") || "[]");
+    return Array.from({ length: 5 }, (_, index) => saved[index] || null);
+  } catch {
+    return Array(5).fill(null);
+  }
 }
 
 function allocateMinutes(items, availableMinutes) {
@@ -90,10 +99,21 @@ function App() {
   const [remainingDraft, setRemainingDraft] = useState("20");
   const [draft, setDraft] = useState({ title: "", category: "학습", minutes: 10, icon: "book", color: "lavender" });
   const [notice, setNotice] = useState("");
+  const [favorites, setFavorites] = useState(readFavorites);
+  const [showFavoriteSave, setShowFavoriteSave] = useState(false);
+  const [favoriteTargetSlot, setFavoriteTargetSlot] = useState(null);
+  const [favoriteNameDraft, setFavoriteNameDraft] = useState("");
+  const [pendingFavoriteLoad, setPendingFavoriteLoad] = useState(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
 
   useEffect(() => {
     localStorage.setItem("commute-os-v03", JSON.stringify({ activities, duration, startTime }));
   }, [activities, duration, startTime]);
+
+  useEffect(() => {
+    localStorage.setItem("commute-os-favorites", JSON.stringify(favorites));
+  }, [favorites]);
 
   const total = activities.reduce((sum, a) => sum + Number(a.minutes || 0), 0);
   const remaining = duration - total;
@@ -176,6 +196,64 @@ function App() {
       if (editedIndex === currentIndex && timerStatus !== "running") setSecondsLeft(minutes * 60);
     }
     closeActivityEditor();
+  }
+
+  function openFavoriteSave(slotIndex) {
+    setFavoriteTargetSlot(slotIndex);
+    setFavoriteNameDraft(favorites[slotIndex]?.name || `내 조합 ${slotIndex + 1}`);
+    setShowFavoriteSave(true);
+  }
+
+  function saveFavorite() {
+    if (favoriteTargetSlot === null) return;
+    const name = favoriteNameDraft.trim() || `내 조합 ${favoriteTargetSlot + 1}`;
+    const snapshot = {
+      name,
+      duration,
+      startTime,
+      activities: activities.map(({ id, ...activity }) => ({ ...activity })),
+      updatedAt: Date.now(),
+    };
+    setFavorites(prev => prev.map((item, index) => index === favoriteTargetSlot ? snapshot : item));
+    setShowFavoriteSave(false);
+    setFavoriteTargetSlot(null);
+    setNotice(`'${name}' 조합을 즐겨찾기에 저장했어요.`);
+  }
+
+  function requestFavoriteLoad(slotIndex) {
+    const isCommuteActive = commuteStatus === "running" || commuteStatus === "paused";
+    if (isCommuteActive) {
+      setPendingFavoriteLoad(slotIndex);
+    } else {
+      loadFavorite(slotIndex);
+    }
+  }
+
+  function loadFavorite(slotIndex) {
+    const favorite = favorites[slotIndex];
+    if (!favorite) return;
+    const newActivities = favorite.activities.map((activity, index) => ({
+      ...activity,
+      id: Date.now() + index,
+    }));
+    setActivities(newActivities);
+    setDuration(favorite.duration);
+    setStartTime(favorite.startTime);
+    setCurrentIndex(0);
+    setCompleted([]);
+    setTimerStatus("idle");
+    setSecondsLeft(0);
+    setCommuteSecondsLeft(0);
+    setCommuteStatus("idle");
+    setPendingFavoriteLoad(null);
+    setActiveTab("planner");
+    setNotice(`'${favorite.name}' 조합을 불러왔어요.`);
+  }
+
+  function deleteFavorite(slotIndex) {
+    const name = favorites[slotIndex]?.name;
+    setFavorites(prev => prev.map((item, index) => index === slotIndex ? null : item));
+    setNotice(name ? `'${name}' 조합을 삭제했어요.` : "즐겨찾기를 삭제했어요.");
   }
 
   function removeActivity(id) {
@@ -273,6 +351,40 @@ function App() {
     }
   }
 
+  // During commute, only reorder unfinished activities after the current one.
+  // This keeps the active activity index and its countdown untouched.
+  function moveUpcomingActivity(id, direction) {
+    const from = activities.findIndex(a => a.id === id);
+    const to = from + direction;
+    if (from <= currentIndex || to <= currentIndex || to >= activities.length) return;
+    setActivities(prev => {
+      const copy = [...prev];
+      [copy[from], copy[to]] = [copy[to], copy[from]];
+      return copy;
+    });
+  }
+
+  function makeNextActivity(id) {
+    const from = activities.findIndex(a => a.id === id);
+    const target = currentIndex + 1;
+    if (from <= target || from >= activities.length) return;
+    setActivities(prev => {
+      const copy = [...prev];
+      const [chosen] = copy.splice(from, 1);
+      copy.splice(target, 0, chosen);
+      return copy;
+    });
+    setNotice("선택한 활동을 다음 활동으로 변경했어요.");
+  }
+
+  function removeUpcomingActivity(id) {
+    const index = activities.findIndex(a => a.id === id);
+    if (index <= currentIndex) return;
+    setActivities(prev => prev.filter(a => a.id !== id));
+    setCompleted(prev => prev.filter(doneId => doneId !== id));
+    setNotice("남은 활동에서 삭제했어요.");
+  }
+
   function startCommute() {
     if (!activities.length) { setActiveTab("planner"); return; }
     setCurrentIndex(0);
@@ -280,9 +392,41 @@ function App() {
     setSecondsLeft(Number(activities[0].minutes) * 60);
     setTimerStatus("idle");
     setCommuteSecondsLeft(duration * 60);
-    setCommuteStatus("running");
+    // Entering Commute Mode is a preparation step.
+    // The overall commute timer starts together with the first activity timer.
+    setCommuteStatus("idle");
     setNotice("");
     setActiveTab("mode");
+  }
+
+  function openCommuteMode() {
+    // Entering the tab from Planner should initialize the same timers as
+    // the Home start button, but never reset an already active/paused session.
+    if (commuteStatus === "idle" || commuteStatus === "finished") {
+      startCommute();
+      return;
+    }
+    setActiveTab("mode");
+  }
+
+  function resetAppData() {
+    localStorage.removeItem("commute-os-v03");
+    localStorage.removeItem("commute-os-v01");
+    localStorage.removeItem("commute-os-favorites");
+    setActivities(initialActivities);
+    setDuration(50);
+    setStartTime("08:10");
+    setFavorites(Array(5).fill(null));
+    setCurrentIndex(0);
+    setCompleted([]);
+    setTimerStatus("idle");
+    setSecondsLeft(0);
+    setCommuteSecondsLeft(0);
+    setCommuteStatus("idle");
+    setShowResetConfirm(false);
+    setShowSettings(false);
+    setActiveTab("home");
+    setNotice("앱 데이터를 기본값으로 초기화했어요.");
   }
 
   function endCommute() {
@@ -298,7 +442,7 @@ function App() {
           <span className="brand-mark"><TrainFront size={18} /></span>
           <span>COMMUTE<span className="brand-light"> OS</span></span>
         </a>
-        <button className="icon-button" aria-label="설정" onClick={() => setActiveTab("planner")}><Settings2 size={19}/></button>
+        <button className="icon-button" aria-label="설정" onClick={() => setShowSettings(true)}><Settings2 size={19}/></button>
       </header>
 
       <main>
@@ -352,6 +496,7 @@ function App() {
             <input className="range-input" type="range" min="10" max="180" step="5" value={duration} onChange={e => setDuration(Number(e.target.value))}/>
             <div className="range-labels"><span>10분</span><span>180분</span></div>
           </section>
+
           <section className="section-heading">
             <div><div className="eyebrow">ACTIVITIES</div><h2>활동 편성</h2></div>
             <span className="count-label">{activities.length} ACTIVITIES</span>
@@ -368,6 +513,34 @@ function App() {
             <div className="progress-track"><div style={{ width: `${Math.min(100, duration ? total / duration * 100 : 0)}%` }}/></div>
             <small>{remaining < 0 ? `${Math.abs(remaining)}분 초과했어요. 자동 배분을 이용해 보세요.` : remaining === 0 ? "이동 시간이 딱 맞게 채워졌어요!" : `${remaining}분의 여유 시간이 있어요.`}</small>
           </div>
+          <section className="favorites-section">
+            <div className="section-heading favorites-heading">
+              <div><div className="eyebrow">SAVED PLANS</div><h2>즐겨찾기 조합</h2></div>
+              <span className="count-label">{favorites.filter(Boolean).length} / 5 저장됨</span>
+            </div>
+            <p className="favorites-description">자주 쓰는 활동과 통학 시간을 저장해 두고 필요할 때 불러오세요.</p>
+            <div className="favorite-slots">
+              {favorites.map((favorite, index) => (
+                <div className={`favorite-slot ${favorite ? "filled" : "empty"}`} key={index}>
+                  <div className="favorite-slot-top">
+                    <div className="favorite-slot-icon"><Bookmark size={17}/></div>
+                    <div className="favorite-slot-info">
+                      <strong>{favorite ? favorite.name : `빈 슬롯 ${index + 1}`}</strong>
+                      <span>{favorite ? `${favorite.activities.length}개 활동 · ${favorite.duration}분` : "현재 계획을 저장할 수 있어요"}</span>
+                    </div>
+                    {favorite && <button className="favorite-delete" aria-label={`${favorite.name} 삭제`} onClick={() => deleteFavorite(index)}><Trash2 size={15}/></button>}
+                  </div>
+                  {favorite && <div className="favorite-preview">{favorite.activities.map(a => a.title).join(" · ") || "등록된 활동 없음"}</div>}
+                  <div className="favorite-slot-actions">
+                    {favorite && <button className="favorite-load" onClick={() => requestFavoriteLoad(index)}><Download size={14}/> 불러오기</button>}
+                    <button className={favorite ? "favorite-overwrite" : "favorite-save"} onClick={() => openFavoriteSave(index)}>
+                      {favorite ? "덮어쓰기" : <><Plus size={14}/> 현재 조합 저장</>}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
         </>}
 
         {activeTab === "mode" && <>
@@ -403,6 +576,37 @@ function App() {
             </div>
             <button className="skip-button" onClick={skipCurrent}>건너뛰기</button>
           </section> : <div className="empty-state">진행할 활동이 없어요.</div>}
+          <section className="live-plan-section">
+            <div className="live-plan-heading">
+              <div>
+                <div className="eyebrow">FLEXIBLE PLAN</div>
+                <h2>남은 활동 관리</h2>
+              </div>
+              <button className="live-add-button" onClick={openAddEditor}><Plus size={15}/> 활동 추가</button>
+            </div>
+            <p className="live-plan-help">현재 진행 중인 활동은 유지돼요. 아래 활동은 순서를 바꾸거나 다음 활동으로 지정할 수 있어요.</p>
+            <div className="live-queue">
+              {activities.slice(currentIndex + 1).map((activity, offset) => {
+                const actualIndex = currentIndex + 1 + offset;
+                return (
+                  <div className="live-queue-item" key={activity.id}>
+                    <div className={`live-queue-icon ${activity.color}`}>{iconFor(activity.icon, 17)}</div>
+                    <div className="live-queue-info">
+                      <strong>{activity.title}</strong>
+                      <span>{activity.category} · {activity.minutes}분</span>
+                    </div>
+                    <div className="live-queue-actions">
+                      <button aria-label="위로 이동" disabled={actualIndex === currentIndex + 1} onClick={() => moveUpcomingActivity(activity.id, -1)}><ArrowUp size={15}/></button>
+                      <button aria-label="아래로 이동" disabled={actualIndex === activities.length - 1} onClick={() => moveUpcomingActivity(activity.id, 1)}><ArrowDown size={15}/></button>
+                      <button className="make-next-button" onClick={() => makeNextActivity(activity.id)}>다음</button>
+                      <button className="remove-live-button" aria-label={`${activity.title} 삭제`} onClick={() => removeUpcomingActivity(activity.id)}><Trash2 size={15}/></button>
+                    </div>
+                  </div>
+                );
+              })}
+              {activities.slice(currentIndex + 1).length === 0 && <div className="live-queue-empty">남은 활동이 없어요. 새 활동을 추가할 수 있어요.</div>}
+            </div>
+          </section>
           {notice && <div className="notice"><Sparkles size={16}/>{notice}</div>}
           <button className="end-mode" onClick={endCommute}><Flag size={15}/> 도착했어요 · 통근 종료</button>
         </>}
@@ -411,8 +615,59 @@ function App() {
       <nav className="bottom-nav">
         <button className={activeTab === "home" ? "active" : ""} onClick={() => setActiveTab("home")}><Home size={20}/><span>홈</span></button>
         <button className={activeTab === "planner" ? "active" : ""} onClick={() => setActiveTab("planner")}><BookOpen size={20}/><span>플래너</span></button>
-        <button className={activeTab === "mode" ? "active" : ""} onClick={() => setActiveTab("mode")}><CirclePlay size={20}/><span>이동 모드</span></button>
+        <button className={activeTab === "mode" ? "active" : ""} onClick={openCommuteMode}><CirclePlay size={20}/><span>이동 모드</span></button>
       </nav>
+
+      {showSettings && <div className="modal-backdrop settings-backdrop" onClick={() => setShowSettings(false)}>
+        <section className="settings-modal" role="dialog" aria-modal="true" aria-label="전체 설정" onClick={e => e.stopPropagation()}>
+          <div className="settings-modal-heading">
+            <div>
+              <div className="eyebrow">COMMUTE OS · PREFERENCES</div>
+              <h2>전체 설정</h2>
+            </div>
+            <button className="icon-button" aria-label="설정 닫기" onClick={() => setShowSettings(false)}><X size={19}/></button>
+          </div>
+
+          <div className="settings-group">
+            <div className="settings-group-title"><Clock3 size={16}/> 기본 이동 설정</div>
+            <label className="field-label">기본 출발 시간</label>
+            <input className="time-input settings-time-input" type="time" value={startTime} onChange={e => setStartTime(e.target.value)}/>
+            <div className="field-row settings-duration-label"><label className="field-label">기본 이동 시간</label><strong>{duration}분</strong></div>
+            <input className="range-input" type="range" min="10" max="180" step="5" value={duration} onChange={e => setDuration(Number(e.target.value))}/>
+            <div className="range-labels"><span>10분</span><span>180분</span></div>
+            <p className="settings-hint">변경 사항은 플래너에 바로 반영되고 자동 저장돼요.</p>
+          </div>
+
+          <div className="settings-group">
+            <div className="settings-group-title"><Bookmark size={16}/> 데이터 현황</div>
+            <div className="settings-stat-row"><span>등록된 활동</span><strong>{activities.length}개</strong></div>
+            <div className="settings-stat-row"><span>저장된 즐겨찾기</span><strong>{favorites.filter(Boolean).length} / 5개</strong></div>
+          </div>
+
+          <div className="settings-group settings-danger-group">
+            <div className="settings-group-title"><Trash2 size={16}/> 데이터 관리</div>
+            <p className="settings-hint">초기화하면 활동 계획, 이동 시간, 즐겨찾기가 기본 상태로 돌아가요.</p>
+            <button className="settings-reset-button" onClick={() => setShowResetConfirm(true)}>앱 데이터 초기화 <ArrowRight size={15}/></button>
+          </div>
+
+          <div className="settings-about">
+            <span>COMMUTE OS</span>
+            <span>Make Every Journey Count. · v0.7.2</span>
+          </div>
+        </section>
+      </div>}
+
+      {showResetConfirm && <div className="modal-backdrop reset-confirm-backdrop" onClick={() => setShowResetConfirm(false)}>
+        <section className="reset-confirm-modal" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
+          <div className="reset-warning-icon"><Trash2 size={20}/></div>
+          <h2>정말 초기화할까요?</h2>
+          <p>저장된 활동 계획과 즐겨찾기 조합이 모두 삭제돼요. 이 작업은 되돌릴 수 없어요.</p>
+          <div className="favorite-confirm-actions">
+            <button className="favorite-overwrite" onClick={() => setShowResetConfirm(false)}>취소</button>
+            <button className="settings-reset-confirm" onClick={resetAppData}>초기화하기</button>
+          </div>
+        </section>
+      </div>}
 
       {showAdd && <div className="modal-backdrop" onClick={closeActivityEditor}>
         <form className="add-modal" onSubmit={saveActivity} onClick={e => e.stopPropagation()}>
@@ -442,6 +697,28 @@ function App() {
           <input className="form-input" type="number" min="1" max="180" value={draft.minutes} onChange={e => setDraft({...draft, minutes: e.target.value})}/>
           <button className="primary-button" type="submit">{editingId === null ? <><Plus size={18}/> 추가하기</> : <><Check size={18}/> 수정 완료</>}</button>
         </form>
+      </div>}
+
+      {showFavoriteSave && <div className="modal-backdrop" onClick={() => setShowFavoriteSave(false)}>
+        <form className="add-modal" onSubmit={e => { e.preventDefault(); saveFavorite(); }} onClick={e => e.stopPropagation()}>
+          <div className="modal-heading"><h2>조합 저장</h2><button type="button" className="icon-button" onClick={() => setShowFavoriteSave(false)}><X size={19}/></button></div>
+          <p className="modal-copy">활동 구성과 통학 시간이 함께 저장돼요.</p>
+          <label className="field-label">조합 이름</label>
+          <input className="form-input" maxLength="24" placeholder="예: 월요일 등교" value={favoriteNameDraft} onChange={e => setFavoriteNameDraft(e.target.value)} autoFocus/>
+          <div className="favorite-save-summary">{activities.length}개 활동 · 통학 {duration}분 · 시작 {startTime}</div>
+          <button className="primary-button" type="submit"><Bookmark size={17}/> 저장하기</button>
+        </form>
+      </div>}
+
+      {pendingFavoriteLoad !== null && <div className="modal-backdrop" onClick={() => setPendingFavoriteLoad(null)}>
+        <div className="add-modal" onClick={e => e.stopPropagation()}>
+          <div className="modal-heading"><h2>진행 중인 이동을 종료할까요?</h2><button type="button" className="icon-button" onClick={() => setPendingFavoriteLoad(null)}><X size={19}/></button></div>
+          <p className="modal-copy">즐겨찾기를 불러오면 현재 이동 타이머와 진행 상태가 초기화되고, 저장된 통학 시간과 활동 구성으로 바뀌어요.</p>
+          <div className="favorite-confirm-actions">
+            <button className="favorite-overwrite" onClick={() => setPendingFavoriteLoad(null)}>취소</button>
+            <button className="primary-button" onClick={() => loadFavorite(pendingFavoriteLoad)}>불러오기</button>
+          </div>
+        </div>
       </div>}
 
       {showRemainingEditor && <div className="modal-backdrop" onClick={() => setShowRemainingEditor(false)}>
