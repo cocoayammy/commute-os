@@ -168,3 +168,9 @@ h2 { font-size:19px; letter-spacing:-.04em; margin:5px 0 0; }
   outline: 2px solid #789681;
   outline-offset: 2px;
 }
+
+
+/* v0.5: editable activity rows */
+.activity-row-clickable { cursor: pointer; transition: background .15s ease; }
+.activity-row-clickable:active { background: #f5f5ee; }
+.activity-row-clickable:focus-visible { outline: 2px solid #789681; outline-offset: 2px; border-radius: 12px; }

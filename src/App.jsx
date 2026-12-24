@@ -85,6 +85,7 @@ function App() {
   const [commuteStatus, setCommuteStatus] = useState("idle");
   const [completed, setCompleted] = useState([]);
   const [showAdd, setShowAdd] = useState(false);
+  const [editingId, setEditingId] = useState(null);
   const [showRemainingEditor, setShowRemainingEditor] = useState(false);
   const [remainingDraft, setRemainingDraft] = useState("20");
   const [draft, setDraft] = useState({ title: "", category: "학습", minutes: 10, icon: "book", color: "lavender" });
@@ -144,12 +145,37 @@ function App() {
     });
   }, [activities, startTime]);
 
-  function addActivity(e) {
+
+  function openAddEditor() {
+    setEditingId(null);
+    setDraft({ title: "", category: "학습", minutes: 10, icon: "book", color: "lavender" });
+    setShowAdd(true);
+  }
+
+  function openEditEditor(activity) {
+    setEditingId(activity.id);
+    setDraft({ title: activity.title, category: activity.category, minutes: activity.minutes, icon: activity.icon || "book", color: activity.color || "lavender" });
+    setShowAdd(true);
+  }
+
+  function closeActivityEditor() {
+    setShowAdd(false);
+    setEditingId(null);
+    setDraft({ title: "", category: "학습", minutes: 10, icon: "book", color: "lavender" });
+  }
+
+  function saveActivity(e) {
     e.preventDefault();
     if (!draft.title.trim()) return;
-    setActivities(prev => [...prev, { ...draft, id: Date.now(), minutes: Math.max(1, Number(draft.minutes) || 1) }]);
-    setShowAdd(false);
-    setDraft({ title: "", category: "학습", minutes: 10, icon: "book", color: "lavender" });
+    const minutes = Math.max(1, Math.min(180, Number(draft.minutes) || 1));
+    if (editingId === null) {
+      setActivities(prev => [...prev, { ...draft, id: Date.now(), minutes }]);
+    } else {
+      setActivities(prev => prev.map(a => a.id === editingId ? { ...a, ...draft, title: draft.title.trim(), minutes } : a));
+      const editedIndex = activities.findIndex(a => a.id === editingId);
+      if (editedIndex === currentIndex && timerStatus !== "running") setSecondsLeft(minutes * 60);
+    }
+    closeActivityEditor();
   }
 
   function removeActivity(id) {
@@ -177,12 +203,8 @@ function App() {
 
   function autoAllocate() {
     if (!activities.length) return;
-    if (total <= duration) {
-      setNotice("활동 시간이 이동 시간 안에 들어와 있어요. 남은 시간은 여유 시간으로 둘게요.");
-      return;
-    }
     setActivities(prev => allocateMinutes(prev, duration));
-    setNotice(`총 ${duration}분에 맞춰 활동 시간을 비례 배분했어요.`);
+    setNotice(`기존 활동 시간의 비율을 유지하면서 총 ${duration}분에 맞춰 배분했어요.`);
   }
 
   function reallocateRemaining(minutes) {
@@ -310,7 +332,7 @@ function App() {
             <button className="text-button" onClick={() => setActiveTab("planner")}>편집하기 <ArrowRight size={15}/></button>
           </section>
           <div className="activity-list">
-            {timeline.map((a, i) => <ActivityRow key={a.id} activity={a} index={i} editable={false}/>)}
+            {timeline.map((a, i) => <ActivityRow key={a.id} activity={a} index={i} onEdit={openEditEditor}/>)}
             {!activities.length && <div className="empty-state">아직 등록된 활동이 없어요.<br/>Planner에서 첫 활동을 추가해 보세요.</div>}
           </div>
           <div className="soft-note"><Zap size={17}/><span>휴식도 좋은 계획이에요. 모든 시간을 생산적으로 채울 필요는 없어요.</span></div>
@@ -335,10 +357,10 @@ function App() {
             <span className="count-label">{activities.length} ACTIVITIES</span>
           </section>
           <div className="activity-list">
-            {timeline.map((a, i) => <ActivityRow key={a.id} activity={a} index={i} editable onMove={moveActivity} onRemove={removeActivity}/>)}
+            {timeline.map((a, i) => <ActivityRow key={a.id} activity={a} index={i} editable onEdit={openEditEditor} onMove={moveActivity} onRemove={removeActivity}/>)}
             {!activities.length && <div className="empty-state">활동을 추가해 보세요.</div>}
           </div>
-          <button className="add-button" onClick={() => setShowAdd(true)}><Plus size={18}/> 활동 추가하기</button>
+          <button className="add-button" onClick={openAddEditor}><Plus size={18}/> 활동 추가하기</button>
           <button className="smart-button" onClick={autoAllocate}><Sparkles size={17}/> 이동 시간에 맞춰 자동 배분 <RefreshCw size={15}/></button>
           <div className={`time-summary ${remaining < 0 ? "over" : ""}`}>
             <span>시간 배분</span>
@@ -392,9 +414,9 @@ function App() {
         <button className={activeTab === "mode" ? "active" : ""} onClick={() => setActiveTab("mode")}><CirclePlay size={20}/><span>이동 모드</span></button>
       </nav>
 
-      {showAdd && <div className="modal-backdrop" onClick={() => setShowAdd(false)}>
-        <form className="add-modal" onSubmit={addActivity} onClick={e => e.stopPropagation()}>
-          <div className="modal-heading"><h2>새 활동 추가</h2><button type="button" className="icon-button" onClick={() => setShowAdd(false)}><X size={19}/></button></div>
+      {showAdd && <div className="modal-backdrop" onClick={closeActivityEditor}>
+        <form className="add-modal" onSubmit={saveActivity} onClick={e => e.stopPropagation()}>
+          <div className="modal-heading"><h2>{editingId === null ? "새 활동 추가" : "활동 수정"}</h2><button type="button" className="icon-button" onClick={closeActivityEditor}><X size={19}/></button></div>
           <label className="field-label">활동 이름</label>
           <input className="form-input" placeholder="예: 영어 단어 암기" value={draft.title} onChange={e => setDraft({...draft, title: e.target.value})} autoFocus/>
           <label className="field-label">분류</label>
@@ -418,7 +440,7 @@ function App() {
           </div>
           <label className="field-label">희망 시간 (분)</label>
           <input className="form-input" type="number" min="1" max="180" value={draft.minutes} onChange={e => setDraft({...draft, minutes: e.target.value})}/>
-          <button className="primary-button" type="submit"><Plus size={18}/> 추가하기</button>
+          <button className="primary-button" type="submit">{editingId === null ? <><Plus size={18}/> 추가하기</> : <><Check size={18}/> 수정 완료</>}</button>
         </form>
       </div>}
 
@@ -435,8 +457,8 @@ function App() {
   );
 }
 
-function ActivityRow({ activity, index, onRemove, onMove, editable }) {
-  return <div className="activity-row">
+function ActivityRow({ activity, index, onRemove, onMove, onEdit, editable }) {
+  return <div className={`activity-row ${onEdit ? "activity-row-clickable" : ""}`} onClick={() => onEdit?.(activity)} role={onEdit ? "button" : undefined} tabIndex={onEdit ? 0 : undefined} onKeyDown={e => { if (onEdit && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onEdit(activity); } }}>
     <div className={`activity-icon ${activity.color}`}>{iconFor(activity.icon)}</div>
     <div className="activity-main">
       <strong>{activity.title}</strong>
@@ -444,9 +466,9 @@ function ActivityRow({ activity, index, onRemove, onMove, editable }) {
     </div>
     <span className="minutes">{activity.minutes}분</span>
     {editable && <div className="row-actions">
-      <button className="move-button" aria-label="위로 이동" disabled={index === 0} onClick={() => onMove(index, -1)}><ArrowUp size={15}/></button>
-      <button className="move-button" aria-label="아래로 이동" disabled={index === 999} onClick={() => onMove(index, 1)}><ArrowDown size={15}/></button>
-      <button className="remove-button" aria-label="활동 삭제" onClick={() => onRemove(activity.id)}><Trash2 size={15}/></button>
+      <button className="move-button" aria-label="위로 이동" disabled={index === 0} onClick={e => { e.stopPropagation(); onMove(index, -1); }}><ArrowUp size={15}/></button>
+      <button className="move-button" aria-label="아래로 이동" disabled={index === 999} onClick={e => { e.stopPropagation(); onMove(index, 1); }}><ArrowDown size={15}/></button>
+      <button className="remove-button" aria-label="활동 삭제" onClick={e => { e.stopPropagation(); onRemove(activity.id); }}><Trash2 size={15}/></button>
     </div>}
   </div>;
 }
