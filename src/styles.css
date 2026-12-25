@@ -57,7 +57,9 @@ h2 { font-size:19px; letter-spacing:-.04em; margin:5px 0 0; }
 .page-intro { margin:10px 1px 24px; }
 .settings-card { background:#fffefa; border:1px solid #eeece5; padding:18px; border-radius:18px; }
 .field-label { display:block; color:#777d73; font-size:11px; font-weight:700; margin-bottom:9px; }
-.time-input,.form-input { width:100%; border:1px solid #e8e7df; border-radius:11px; padding:12px; background:#fbfaf6; color:#3b403a; outline:none; }
+.time-input,.form-input { display:block; width:100%; max-width:100%; min-width:0; box-sizing:border-box; border:1px solid #e8e7df; border-radius:11px; padding:12px; background:#fbfaf6; color:#3b403a; outline:none; }
+.time-input { appearance:none; -webkit-appearance:none; }
+.settings-time-input { min-width:0; max-width:100%; }
 .time-input:focus,.form-input:focus { border-color:#9ab39e; }
 .field-spacer { height:20px; }
 .field-row { display:flex; justify-content:space-between; align-items:center; }

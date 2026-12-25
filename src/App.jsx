@@ -244,7 +244,17 @@ function App() {
     if (!draft.title.trim()) return;
     const minutes = Math.max(1, Math.min(180, Number(draft.minutes) || 1));
     if (editingId === null) {
-      setActivities(prev => [...prev, { ...draft, id: Date.now(), minutes }]);
+      const newActivity = { ...draft, id: Date.now(), minutes };
+      setActivities(prev => {
+        // If every planned activity has ended, append the new activity and
+        // make it the current activity without restarting the commute timer.
+        if (commuteStatus === "running" && currentIndex >= prev.length) {
+          setCurrentIndex(prev.length);
+          setSecondsLeft(minutes * 60);
+          setTimerStatus("idle");
+        }
+        return [...prev, newActivity];
+      });
     } else {
       setActivities(prev => prev.map(a => a.id === editingId ? { ...a, ...draft, title: draft.title.trim(), minutes } : a));
       const editedIndex = activities.findIndex(a => a.id === editingId);
@@ -370,13 +380,15 @@ function App() {
     if (!current) return;
     setCompleted(prev => prev.includes(current.id) ? prev : [...prev, current.id]);
     setTimerStatus("idle");
-    if (currentIndex < activities.length - 1) {
-      const nextIndex = currentIndex + 1;
+    const nextIndex = currentIndex + 1;
+    if (nextIndex < activities.length) {
       setCurrentIndex(nextIndex);
       setSecondsLeft(Number(activities[nextIndex].minutes) * 60);
     } else {
+      // Finishing the final activity does not mean the commute has ended.
+      // Keep the overall commute timer running and show the empty-plan state.
+      setCurrentIndex(activities.length);
       setSecondsLeft(0);
-      setCommuteStatus("finished");
     }
   }
 
@@ -392,19 +404,6 @@ function App() {
     setTimerStatus("running");
     setSessionStartedAt(prev => prev || Date.now());
     if (commuteStatus === "idle" || commuteStatus === "paused") setCommuteStatus("running");
-  }
-
-  function skipCurrent() {
-    if (!current) return;
-    setTimerStatus("idle");
-    if (currentIndex < activities.length - 1) {
-      const nextIndex = currentIndex + 1;
-      setCurrentIndex(nextIndex);
-      setSecondsLeft(Number(activities[nextIndex].minutes) * 60);
-    } else {
-      setSecondsLeft(0);
-      setCommuteStatus("finished");
-    }
   }
 
   // During commute, only reorder unfinished activities after the current one.
@@ -721,8 +720,7 @@ function App() {
               </button>
               <button className="complete-button" onClick={finishCurrent}><Check size={17}/> 활동 종료</button>
             </div>
-            <button className="skip-button" onClick={skipCurrent}>건너뛰기</button>
-          </section> : <div className="empty-state">진행할 활동이 없어요.</div>}
+          </section> : <div className="empty-state">모든 활동을 마쳤어요. 이동 타이머는 계속 작동 중이에요. 새 활동을 추가하거나 도착 버튼을 눌러 이동을 종료할 수 있어요.</div>}
           <section className="live-plan-section">
             <div className="live-plan-heading">
               <div>
